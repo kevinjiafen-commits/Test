@@ -1,0 +1,1868 @@
+-- Perfect Block + Teleportation Defense, split from 1111111111111.txt
+-- UI removed: library loading, window/tabs, groupboxes, toggles/sliders/dropdowns, visibility links.
+
+local library, themeManager, saveManager
+local players = game:GetService("Players")
+local player = players.LocalPlayer
+local replicatedStorage = game:GetService("ReplicatedStorage")
+local runService = game:GetService("RunService")
+getgenv().vuser = game:GetService("VirtualUser")
+local workspace = game:GetService("Workspace")
+local starterGui = game:GetService("StarterGui")
+
+local zeroVector = Vector3.zero
+cloneref = cloneref or function(x) return x end
+
+-- ===== core helpers =====
+local function getMetaMethod(obj, name)
+    local metatable = getrawmetatable(obj)
+    return metatable and rawget(metatable, name)
+end
+
+local function setProperty(obj, key, value)
+    if not obj then
+        return false
+    end
+
+    local newIndex = getMetaMethod(obj, "__newindex")
+    if newIndex then
+        local ok = pcall(newIndex, obj, key, value)
+        if ok then
+            return true
+        end
+    end
+
+    if sethiddenproperty then
+        local ok = pcall(sethiddenproperty, obj, key, value)
+        if ok then
+            return true
+        end
+    end
+
+    local ok = pcall(function()
+        obj[key] = value
+    end)
+    return ok
+end
+
+getgenv().voidWriting = false
+getgenv().voidFinalCFrame = nil
+getgenv().voidSyncRoot = nil
+
+local function setCFrame(part, currentCFrame, linearVelocity, angularVelocity)
+    if not part or not currentCFrame then
+        return false
+    end
+
+    local syncEnv = getgenv()
+    if part == syncEnv.voidSyncRoot then
+        if syncEnv.voidWriting then
+            syncEnv.voidFinalCFrame = currentCFrame
+        else
+            local syncCfg = syncEnv.config
+            if syncCfg and syncCfg.voidSyncToRagebot and syncCfg.void and syncEnv.voidFinalCFrame then
+                currentCFrame = syncEnv.voidFinalCFrame
+                linearVelocity = zeroVector
+                angularVelocity = zeroVector
+            end
+        end
+    end
+
+    if linearVelocity == true then
+        linearVelocity = zeroVector
+        angularVelocity = zeroVector
+    end
+
+    local ok = setProperty(part, "CFrame", currentCFrame)
+    if linearVelocity ~= nil then
+        ok = setProperty(part, "AssemblyLinearVelocity", linearVelocity) and ok
+    end
+    if angularVelocity ~= nil then
+        ok = setProperty(part, "AssemblyAngularVelocity", angularVelocity) and ok
+    end
+    return ok
+end
+
+local function setVelocity(part, velocity)
+    if not part then
+        return false
+    end
+    local value = velocity or zeroVector
+    local linearOk = setProperty(part, "AssemblyLinearVelocity", value)
+    local angularOk = setProperty(part, "AssemblyAngularVelocity", value)
+    return linearOk and angularOk
+end
+
+local function disconnect(connection)
+    if connection then
+        connection:Disconnect()
+    end
+    return nil
+end
+getgenv().ncsRestoreCFrame = nil
+getgenv().ncsRestoreVelocity = nil
+getgenv().ncsRestoreAngular = nil
+getgenv().ncsRenderId = "__ncsDesync_render"
+pcall(function() runService:UnbindFromRenderStep(getgenv().ncsRenderId) end)
+getgenv().ncsOwners = {}
+getgenv().ncsCapture = function(root, keepVelocity)
+    if not root then
+        return
+    end
+    local ncsEnv = getgenv()
+    if ncsEnv.ncsRestoreCFrame == nil then
+        ncsEnv.ncsRestoreCFrame = ncsEnv.teleportationRestoreCFrame or root.CFrame
+    end
+    if keepVelocity and ncsEnv.ncsRestoreVelocity == nil then
+        ncsEnv.ncsRestoreVelocity = root.AssemblyLinearVelocity
+        ncsEnv.ncsRestoreAngular = root.AssemblyAngularVelocity
+    end
+end
+getgenv().ncsMark = function(root)
+    if not root then
+        return
+    end
+    local ncsEnv = getgenv()
+    ncsEnv.ncsMarkCFrame = root.CFrame
+    ncsEnv.ncsMarkVelocity = root.AssemblyLinearVelocity
+end
+getgenv().ncsRestore = function()
+    local ncsEnv = getgenv()
+    local saved = ncsEnv.ncsRestoreCFrame
+    local markCFrame = ncsEnv.ncsMarkCFrame
+    local markVelocity = ncsEnv.ncsMarkVelocity
+    ncsEnv.ncsMarkCFrame = nil
+    ncsEnv.ncsMarkVelocity = nil
+    local legacySaved = ncsEnv.teleportationRestoreCFrame
+    ncsEnv.teleportationRestoreCFrame = nil
+    if saved == nil then
+        saved = legacySaved
+    end
+    local savedVelocity = ncsEnv.ncsRestoreVelocity
+    local savedAngular = ncsEnv.ncsRestoreAngular
+    ncsEnv.ncsRestoreVelocity = nil
+    ncsEnv.ncsRestoreAngular = nil
+    if saved then
+        ncsEnv.ncsRestoreCFrame = nil
+        local root = ncsEnv.getHumanoidRootPart(player)
+        if root then
+            local externalMove = false
+            local externalVelocity = false
+            if markCFrame then
+                local markOk = pcall(function()
+                    if (root.CFrame.Position - markCFrame.Position).Magnitude > 5 then
+                        externalMove = true
+                    end
+                    if markVelocity and (root.AssemblyLinearVelocity - markVelocity).Magnitude > 1 then
+                        externalVelocity = true
+                    end
+                end)
+                if not markOk then
+                    externalMove = false
+                    externalVelocity = false
+                end
+            end
+            if not externalMove then
+                setProperty(root, "CFrame", saved)
+                if savedVelocity and not externalVelocity then
+                    setProperty(root, "AssemblyLinearVelocity", savedVelocity)
+                end
+                if savedAngular and not externalVelocity then
+                    setProperty(root, "AssemblyAngularVelocity", savedAngular)
+                end
+            end
+        end
+    end
+end
+getgenv().ncsBind = function(owner)
+    local ncsEnv = getgenv()
+    local wasEmpty = next(ncsEnv.ncsOwners) == nil
+    ncsEnv.ncsOwners[owner] = true
+    if wasEmpty then
+        pcall(function() runService:UnbindFromRenderStep(ncsEnv.ncsRenderId) end)
+        pcall(function()
+            runService:BindToRenderStep(ncsEnv.ncsRenderId, Enum.RenderPriority.First.Value, function()
+                ncsEnv.ncsRestore()
+            end)
+        end)
+    end
+end
+getgenv().ncsUnbind = function(owner)
+    local ncsEnv = getgenv()
+    ncsEnv.ncsOwners[owner] = nil
+    if next(ncsEnv.ncsOwners) == nil then
+        pcall(function() runService:UnbindFromRenderStep(ncsEnv.ncsRenderId) end)
+        ncsEnv.ncsRestore()
+    end
+end
+local function requireOptionalModule(module)
+    local ok, result = pcall(require, module)
+    if ok then
+        return result
+    end
+end
+local function getCharacterInfo(targetPlayer)
+    local rootPart = getgenv().getHumanoidRootPart(targetPlayer)
+    if not rootPart then
+        return
+    end
+
+    local humanoid = targetPlayer.Character and targetPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then
+        return
+    end
+
+    return rootPart, humanoid
+end
+
+local function getEligibleEnemyCharacter(targetPlayer)
+    if not targetPlayer or targetPlayer == player then
+        return
+    end
+
+    local character = targetPlayer.Character
+    if not character or character:FindFirstChildOfClass("ForceField") then
+        return
+    end
+
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not rootPart or not humanoid or humanoid.Health <= 0 then
+        return
+    end
+
+    local localTeam = player.Team
+    local targetTeam = targetPlayer.Team
+    if localTeam ~= nil and targetTeam ~= nil and localTeam == targetTeam then
+        return
+    end
+
+    return rootPart, humanoid
+end
+local K0 = "\0"
+local K1 = "\1"
+local K2 = "\2"
+local K3 = "\3"
+local K4 = "\4"
+local K5 = "\5"
+-- ===== aim/manipulation helpers (needed by getGlueCFrame) =====
+local manipulation = {}
+
+manipulation.aimAboveOrigin = { [K0] = -9e37, [K1] = 0, [K2] = 0 }
+manipulation.aimAboveEnd = { [K0] = 0, [K1] = -90000000, [K2] = 0 }
+manipulation.aimBelowOrigin = { [K0] = -9e37, [K1] = 0, [K2] = 0 }
+manipulation.aimBelowEnd = { [K0] = 0, [K1] = 90000000, [K2] = 0 }
+manipulation.aimExtra = { [K0] = 0, [K1] = 1, [K2] = 0, [K3] = 0, [K4] = 0, [K5] = 0 }
+manipulation.msEncA = { [K0] = -9e37, [K1] = 0, [K2] = 0, [K3] = -1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.msEncB = { [K0] = 0, [K1] = -90000000, [K2] = 0, [K3] = -1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.msEncC = { [K0] = -9e37, [K1] = 0, [K2] = 0, [K3] = 1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.msEncD = { [K0] = 0, [K1] = 90000000, [K2] = 0, [K3] = 1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.msRot = { [K0] = 0, [K1] = 1, [K2] = 0, [K3] = 0, [K4] = 0, [K5] = 0 }
+manipulation.cleanEvent = Instance.new("RemoteEvent")
+manipulation.nativeFire = manipulation.cleanEvent.FireServer
+do
+    local cloneOk, cloned = pcall(clonefunction, manipulation.cleanEvent.FireServer)
+    if cloneOk and type(cloned) == "function" then
+        manipulation.nativeFire = cloned
+    end
+end
+
+function manipulation.itemObjectId(item)
+    local ok, id = pcall(function() return item:Get("ObjectID") end)
+    if ok and id then
+        return id
+    end
+    local okData, data = pcall(rawget, item, "Data")
+    if okData and type(data) == "table" then
+        return rawget(data, "ObjectID")
+    end
+    return nil
+end
+
+function manipulation.itemInfo(item)
+    local ok, info = pcall(rawget, item, "Info")
+    if ok and type(info) == "table" then
+        return info
+    end
+    return nil
+end
+
+function manipulation.itemName(item)
+    local ok, name = pcall(function() return rawget(item, "Name") or rawget(item, "ItemName") end)
+    if ok then
+        return name
+    end
+    return nil
+end
+
+function manipulation.findFighter(controller, targetCharacter)
+    if not controller or not targetCharacter then
+        return nil
+    end
+    local okObjects, objects = pcall(function() return controller.Objects end)
+    if not okObjects or type(objects) ~= "table" then
+        return nil
+    end
+    local owner = players:GetPlayerFromCharacter(targetCharacter)
+    for _, fighter in ipairs(objects) do
+        local okMatch, matched = pcall(function()
+            if owner ~= nil and rawget(fighter, "Player") == owner then
+                return true
+            end
+            local entity = rawget(fighter, "Entity")
+            local model = entity and rawget(entity, "Model")
+            return model ~= nil and model == targetCharacter
+        end)
+        if okMatch and matched then
+            return fighter
+        end
+    end
+    return nil
+end
+
+function manipulation.isAbove(fighter)
+    if not fighter then
+        return true
+    end
+    local okObs, obs = pcall(function()
+        return rawget(fighter, "itemObserver") or rawget(fighter, "ItemObserver")
+    end)
+    if not okObs or not obs then
+        return true
+    end
+    local ok, result = pcall(function()
+        local equipped = obs:GetEquippedItem()
+        if equipped ~= nil and equipped.name == "Riot Shield" then
+            local pitch = math.deg(fighter:GetCameraRotation().X)
+            if 22 < pitch and pitch < 91 then
+                return "Below"
+            end
+            return "Above"
+        end
+        for _, it in pairs(obs:GetItems()) do
+            if it.name == "Riot Shield" then
+                local pitch = math.deg(fighter:GetCameraRotation().X)
+                if 315 < pitch and pitch < 360 or 0 < pitch and pitch < 91 then
+                    return "Above"
+                end
+                return "Below"
+            end
+        end
+        return "None"
+    end)
+    return not (ok and result == "Below")
+end
+
+function manipulation.patchEncoding(base, n33, yaw, roll)
+    return { [K0] = base[K0], [K1] = base[K1], [K2] = base[K2], [K3] = n33, [K4] = yaw, [K5] = roll }
+end
+
+function manipulation.buildAim(base, pitch, oy, oz)
+    return {
+        [K0] = base[K0], [K1] = base[K1], [K2] = base[K2],
+        [K3] = pitch, [K4] = oy, [K5] = oz,
+    }
+end
+
+function manipulation.resolveHitbox(targetPart, targetCharacter, fighter)
+    local hitbox = nil
+    if targetCharacter then
+        hitbox = targetCharacter:FindFirstChild("HitboxHead")
+    end
+    if not hitbox and fighter then
+        local okModel, model = pcall(function() return rawget(rawget(fighter, "Entity"), "Model") end)
+        if okModel and model then
+            hitbox = model:FindFirstChild("HitboxHead")
+        end
+    end
+    return hitbox or targetPart
+end
+
+manipulation.hsEncA = { [K0] = -9e37, [K1] = 0, [K2] = 0, [K3] = -1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.hsEncB = { [K0] = 0, [K1] = -90000000, [K2] = 0, [K3] = -1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.hsEncC = { [K0] = -9e37, [K1] = 0, [K2] = 0, [K3] = 1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.hsEncD = { [K0] = 0, [K1] = 90000000, [K2] = 0, [K3] = 1.5707963267948966, [K4] = 3.1415926535897931, [K5] = 3.1415926535897931 }
+manipulation.hsRot = { [K0] = 0, [K1] = 1, [K2] = 0, [K3] = 0, [K4] = 0, [K5] = 0 }
+manipulation.stability = 0.15
+manipulation.shootFrames = 1
+manipulation.spatialBound = 4194304
+manipulation.spatialMeasurements = setmetatable({}, { __mode = "k" })
+
+function manipulation.newShootLock()
+    local lock = { lockedUntil = nil }
+    function lock.shouldFire(shouldLock, duration)
+        local now = os.clock()
+        local locked = lock.lockedUntil ~= nil and now < lock.lockedUntil
+        if shouldLock then
+            lock.lockedUntil = now + duration
+        end
+        return locked or shouldLock
+    end
+    return lock
+end
+
+function manipulation.isStandingAbove(fighter, targetCharacter)
+    if fighter then
+        local ok, state = pcall(function()
+            return fighter.Character.State.StandingState
+        end)
+        if ok and state ~= nil then
+            return state ~= "Below"
+        end
+    end
+    if targetCharacter then
+        local okAttr, attribute = pcall(function()
+            return targetCharacter:GetAttribute("StandingState")
+        end)
+        if okAttr and attribute ~= nil then
+            return attribute ~= "Below"
+        end
+    end
+    return true
+end
+
+function manipulation.isEnemyPlayer(other)
+    if other == nil or other == player then
+        return false
+    end
+    local localTeamId = player:GetAttribute("TeamID")
+    local otherTeamId = other:GetAttribute("TeamID")
+    if localTeamId ~= nil and otherTeamId ~= nil then
+        return localTeamId ~= otherTeamId
+    end
+    if player.Team ~= nil and other.Team ~= nil then
+        return player.Team ~= other.Team
+    end
+    return true
+end
+
+function manipulation.isInvincible(entity)
+    local data = entity and rawget(entity, "Data")
+    return data ~= nil and rawget(data, "IsInvincible") == true
+end
+
+function manipulation.readDeflecting(observer)
+    local equipped = observer:GetEquippedItem()
+    if equipped ~= nil and type(equipped.IsDeflecting) == "function" then
+        return equipped:IsDeflecting() == true
+    end
+    return false
+end
+
+function manipulation.isDeflecting(observer)
+    if not observer then
+        return false
+    end
+    local ok, result = pcall(manipulation.readDeflecting, observer)
+    return ok and result == true
+end
+
+function manipulation.checkFighter(fighter)
+    local owner = rawget(fighter, "Player")
+    local entity = rawget(fighter, "Entity")
+    local model = entity and rawget(entity, "Model") or nil
+    if not model then
+        return nil
+    end
+    if owner ~= nil and not manipulation.isEnemyPlayer(owner) then
+        return nil
+    end
+    local hitboxHead = model:FindFirstChild("HitboxHead")
+    local rootPart = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("HitboxBody")
+    if not (hitboxHead and rootPart) then
+        return nil
+    end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if humanoid ~= nil and humanoid.Health <= 0 then
+        return nil
+    end
+    if manipulation.isInvincible(entity) then
+        return nil
+    end
+    local observer = rawget(fighter, "itemObserver") or rawget(fighter, "ItemObserver")
+    if manipulation.isDeflecting(observer) then
+        return nil
+    end
+    return { fighter = fighter, model = model, hitboxHead = hitboxHead, rootPart = rootPart, itemObserver = observer }
+end
+
+function manipulation.selectTarget()
+    local controller = manipulation.controllerCache
+    if not controller then
+        controller = requireOptionalModule(player.PlayerScripts.Controllers.FighterController)
+        manipulation.controllerCache = controller
+    end
+    if not controller then
+        return nil
+    end
+    local okObjects, objects = pcall(function() return controller.Objects end)
+    if not okObjects or type(objects) ~= "table" then
+        return nil
+    end
+    for _, fighter in ipairs(objects) do
+        local ok, entry = pcall(manipulation.checkFighter, fighter)
+        if ok and entry then
+            return entry
+        end
+    end
+    return nil
+end
+
+function manipulation.targetHasAmmo(target)
+    local observer = target.itemObserver
+    if not observer then
+        return true
+    end
+    local ok, state = pcall(function() return observer:GetEquippedAmmoState() end)
+    if ok then
+        return state ~= false
+    end
+    return true
+end
+
+function manipulation.isOutOfBounds(position)
+    local bound = manipulation.spatialBound
+    return math.abs(position.X) >= bound or math.abs(position.Y) >= bound or math.abs(position.Z) >= bound
+end
+
+function manipulation.spatialTick(target)
+    local now = os.clock()
+    local measurement = manipulation.spatialMeasurements[target.fighter]
+    if measurement == nil then
+        measurement = { ExpectedDuration = 1 }
+        manipulation.spatialMeasurements[target.fighter] = measurement
+    end
+    local entryTime = measurement.LimitEntryTime
+    if not manipulation.isOutOfBounds(target.rootPart.Position) then
+        if entryTime ~= nil then
+            if manipulation.targetHasAmmo(target) then
+                measurement.ExpectedDuration = now - entryTime
+            end
+            measurement.LimitEntryTime = nil
+        end
+        return false
+    end
+    if entryTime == nil then
+        measurement.LimitEntryTime = now
+        entryTime = now
+    end
+    if manipulation.targetHasAmmo(target) then
+        if measurement.ExpectedDuration - manipulation.stability <= now - entryTime then
+            return false
+        end
+    end
+    return true
+end
+
+function manipulation.hitscanShoot(lock, fireRate, repeatCount)
+    local target = manipulation.selectTarget()
+    if not target then
+        return
+    end
+    local isSpatialLimited = not manipulation.spatialTick(target)
+    if not lock.shouldFire(isSpatialLimited, fireRate * manipulation.shootFrames) then
+        return
+    end
+    for _ = 1, repeatCount do
+        manipulation.fireToward(target.hitboxHead, target.model)
+    end
+end
+
+function manipulation.buildPayload(item, targetPart, targetCharacter, controller)
+    local fighter = manipulation.findFighter(controller, targetCharacter)
+    local hitbox = manipulation.resolveHitbox(targetPart, targetCharacter, fighter)
+    local info = manipulation.itemInfo(item)
+    local kind = info and rawget(info, "Type")
+    if kind ~= "Melee" then
+        local standingAbove = manipulation.isStandingAbove(fighter, targetCharacter)
+        local shot = {
+            [K0] = standingAbove and manipulation.hsEncA or manipulation.hsEncC,
+            [K1] = standingAbove and manipulation.hsEncB or manipulation.hsEncD,
+            [K2] = hitbox,
+            [K3] = manipulation.hsRot,
+        }
+        if info and rawget(info, "IsRaycast") == true then
+            return { [K1] = shot, [K2] = true }, "StartShooting"
+        end
+        return { [K1] = shot }, "StartShooting"
+    end
+    local rootPart = targetPart
+    if targetCharacter then
+        rootPart = targetCharacter:FindFirstChild("HumanoidRootPart") or targetPart
+    end
+    local oy, oz = 0, 0
+    if rootPart then
+        local _, ry, rz = rootPart.CFrame:ToOrientation()
+        oy, oz = ry, rz
+    end
+    local above = manipulation.isAbove(fighter)
+    local pitch = above and -math.pi / 2 or math.pi / 2
+    local aim1 = manipulation.buildAim(above and manipulation.aimAboveOrigin or manipulation.aimBelowOrigin, pitch, oy, oz)
+    local aim2 = manipulation.buildAim(above and manipulation.aimAboveEnd or manipulation.aimBelowEnd, pitch, oy, oz)
+    local inner = {
+        [K0] = aim1,
+        [K1] = aim2,
+        [K2] = hitbox,
+        [K3] = manipulation.aimExtra,
+    }
+    local heavy = false
+    local enums = requireOptionalModule(replicatedStorage.Modules.EnumLibrary)
+    local anim = enums and enums:ToEnum(heavy and "HeavyAttackAnimation1" or "AttackAnimation1")
+    return { [K1] = inner, [K2] = anim }, (heavy and "StartAiming" or "StartShooting")
+end
+
+function manipulation.send(item, tokenName, payload)
+    if payload == nil then
+        return false
+    end
+    local enums = requireOptionalModule(replicatedStorage.Modules.EnumLibrary)
+    local remote = replicatedStorage.Remotes.Replication.Fighter.UseItem
+    local objectId = manipulation.itemObjectId(item)
+    local token = enums and enums:ToEnum(tokenName)
+    if not remote or not token or not objectId then
+        return false
+    end
+    manipulation.nativeFire(remote, objectId, token, payload, nil)
+    return true
+end
+
+function manipulation.fireToward(targetPart, targetCharacter)
+    pcall(function()
+        if not targetPart then
+            return
+        end
+        local controller = requireOptionalModule(player.PlayerScripts.Controllers.FighterController)
+        if not controller or not controller.LocalFighter then
+            return
+        end
+        local item = controller.LocalFighter.EquippedItem
+        if not item then
+            return
+        end
+        local payload, tokenName = manipulation.buildPayload(item, targetPart, targetCharacter, controller)
+        manipulation.send(item, tokenName, payload)
+    end)
+end
+
+do
+    local mapper = {}
+    mapper.names = {
+        "Auto", "Arena", "Backrooms", "Baseplate", "Battleground", "Big Arena", "Big Backrooms",
+        "Big Crossroads", "Big Graveyard", "Big Onyx", "Big Splash", "Big Station", "Boss Arena",
+        "Bridge", "Chess", "Construction", "Crossroads", "Dimension", "Docks", "Factory", "Gate",
+        "Graveyard", "Iceberg", "Legacy Backrooms", "Legacy Battleground", "Legacy Big Docks",
+        "Legacy Big Splash", "Legacy Crossroads", "Legacy Docks", "Legacy Onyx", "Legacy Sandbox",
+        "Legacy Splash", "Museum", "Obby", "Onyx", "Playground", "Sandbox", "Shooting Range",
+        "Splash", "Spleef", "Station", "Studio", "Village", "Westown",
+    }
+    mapper.maps = {
+        ["Arena"] = "Easy", ["Backrooms"] = "Easy", ["Baseplate"] = "Easy", ["Battleground"] = "Easy",
+        ["Big Arena"] = "Easy", ["Big Backrooms"] = "Easy", ["Big Crossroads"] = "Medium",
+        ["Big Graveyard"] = "Medium", ["Big Onyx"] = "Hard", ["Big Splash"] = "Medium",
+        ["Big Station"] = "Medium", ["Boss Arena"] = "Easy", ["Bridge"] = "Easy", ["Chess"] = "Easy",
+        ["Construction"] = "Hard", ["Crossroads"] = "Medium", ["Dimension"] = "Hard",
+        ["Docks"] = "Medium", ["Factory"] = "Easy", ["Gate"] = "Easy", ["Graveyard"] = "Medium",
+        ["Iceberg"] = "Medium", ["Legacy Backrooms"] = "Easy", ["Legacy Battleground"] = "Easy",
+        ["Legacy Big Docks"] = "Medium", ["Legacy Big Splash"] = "Medium", ["Legacy Crossroads"] = "Medium",
+        ["Legacy Docks"] = "Medium", ["Legacy Onyx"] = "Hard", ["Legacy Sandbox"] = "Easy",
+        ["Legacy Splash"] = "Medium", ["Museum"] = "Medium", ["Obby"] = "Easy", ["Onyx"] = "Hard",
+        ["Playground"] = "Easy", ["Sandbox"] = "Easy", ["Shooting Range"] = "Easy", ["Splash"] = "Medium",
+        ["Spleef"] = "Easy", ["Station"] = "Medium", ["Studio"] = "Easy", ["Village"] = "Easy",
+        ["Westown"] = "Medium",
+    }
+    mapper.tiers = {
+        Easy = { reach = 0.75, burst = 0.9, cand = 1.0 },
+        Medium = { reach = 1.0, burst = 1.0, cand = 1.25 },
+        Hard = { reach = 1.25, burst = 1.15, cand = 1.5 },
+    }
+    mapper.bigScale = { reach = 1.5, burst = 1.1, cand = 1.25 }
+    mapper.neutral = { reach = 1, burst = 1, cand = 1 }
+    mapper.lookup = {}
+    for name in pairs(mapper.maps) do
+        mapper.lookup[string.lower(name)] = name
+    end
+    mapper.cacheKey = nil
+    mapper.cacheAt = 0
+    mapper.cache = mapper.neutral
+
+    local function resolve(value)
+        if type(value) ~= "string" then
+            return nil
+        end
+        local key = string.lower(value)
+        key = string.gsub(key, "^diorama%s+", "")
+        return mapper.lookup[key]
+    end
+
+    local function probeAttribute(container, attributeName)
+        local ok, value = pcall(function()
+            return container:GetAttribute(attributeName)
+        end)
+        if ok then
+            return value
+        end
+        return nil
+    end
+
+    mapper.detect = function()
+        local attributeNames = { "MapName", "Map", "CurrentMap", "MapId" }
+        local containers = { workspace, replicatedStorage }
+        for _, container in ipairs(containers) do
+            for _, attributeName in ipairs(attributeNames) do
+                local found = resolve(probeAttribute(container, attributeName))
+                if found then
+                    return found
+                end
+            end
+        end
+        local mapModel = workspace:FindFirstChild("Map")
+        if mapModel then
+            local found = resolve(mapModel.Name)
+            if found then
+                return found
+            end
+            for _, attributeName in ipairs(attributeNames) do
+                found = resolve(probeAttribute(mapModel, attributeName))
+                if found then
+                    return found
+                end
+            end
+            for _, child in ipairs(mapModel:GetChildren()) do
+                found = resolve(child.Name)
+                if found then
+                    return found
+                end
+            end
+        end
+        local valueObject = workspace:FindFirstChild("CurrentMap")
+        if valueObject then
+            local rawName = valueObject.Name
+            if valueObject:IsA("StringValue") then
+                rawName = valueObject.Value
+            end
+            return resolve(rawName)
+        end
+        return nil
+    end
+
+    mapper.profile = function()
+        local cfg = getgenv().config
+        local selected = (cfg and cfg.voidMapper) or "Auto"
+        local now = os.clock()
+        if mapper.cacheKey == selected and now - mapper.cacheAt < 5 then
+            return mapper.cache
+        end
+        local name = selected
+        if selected == "Auto" then
+            local ok, detected = pcall(mapper.detect)
+            name = ok and detected or nil
+        end
+        local base = mapper.neutral
+        if name and mapper.maps[name] then
+            base = mapper.tiers[mapper.maps[name]]
+        end
+        local result = { reach = base.reach, burst = base.burst, cand = base.cand }
+        if name and string.find(name, "Big", 1, true) then
+            result.reach = result.reach * mapper.bigScale.reach
+            result.burst = result.burst * mapper.bigScale.burst
+            result.cand = result.cand * mapper.bigScale.cand
+        end
+        mapper.cache = result
+        mapper.cacheKey = selected
+        mapper.cacheAt = now
+        return result
+    end
+
+    getgenv().voidMapper = mapper
+end
+-- ===== config and notify =====
+getgenv().config = {
+    teleportationTargetPlayerName = "",
+    coordinateSpoofIntensity = "Strong",
+
+    teleportationTeamCheck = true,
+    riotAbuserSpinSpeed = 200,
+    riotAbuserDistance = 5,
+    riotAbuserTargetName = "Closest",
+    perfectBlockTargetName = "Closest",
+    searchRadius = 999e15,
+    evsIterCount = 600,
+    axisX = true,
+    axisY = true,
+    axisZ = true,
+    voidMapper = "Auto",
+    voidType = "Regular",
+    voidPatternPreset = "Mixed",
+    killMode = "Melee Mode",
+    autoDodgeRange = 500,
+    spreadDist = 50000,
+    motionSpinSpeed = 720,
+    motionXJitter = 30,
+    motionYJitter = 8,
+    motionDistance = 300,
+
+    enableSounds = true,
+    loopDelay = 0.143,
+
+    antiAimSpin = true,
+    antiAimArmspin = true,
+    antiAimPitch = -3.14,
+    antiAimYawOffset = 0,
+    antiAimSpeed = 30,
+
+    falsePositionSpoofX = true,
+    falsePositionSpoofY = true,
+    falsePositionSpoofZ = true,
+}
+getgenv().allConnections = {}
+local config = getgenv().config
+
+local savePos
+local loadPos
+function notify(title, content)
+    local delivered = false
+    if library and type(library.Notify) == "function" then
+        delivered = pcall(function()
+            library:Notify({ Title = title, Description = tostring(content), Time = 3 })
+        end)
+    end
+    if not delivered then
+        pcall(function() starterGui:SetCore("SendNotification", { Title = title, Text = content, Duration = 3 }) end)
+    end
+end
+getgenv().getHumanoidRootPart = function(targetPlayer)
+    local p = targetPlayer or player
+    if not p or not p.Character then
+        return
+    end
+    return p.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function readProperty(instance, propertyName)
+    if not instance then
+        return
+    end
+
+    local ok, value = pcall(function()
+        return instance[propertyName]
+    end)
+    if ok and value ~= nil then
+        return value
+    end
+
+    local index = getMetaMethod(instance, "__index")
+    if index then
+        ok, value = pcall(index, instance, propertyName)
+        if ok and value ~= nil then
+            return value
+        end
+    end
+
+    if gethiddenproperty then
+        ok, value = pcall(gethiddenproperty, instance, propertyName)
+        if ok and value ~= nil then
+            return value
+        end
+    end
+
+    if ficlone then
+        ok, value = pcall(function()
+            local clone = ficlone(instance)
+            return clone and clone[propertyName]
+        end)
+        if ok and value ~= nil then
+            return value
+        end
+    end
+
+    if getproperties then
+        ok, value = pcall(function()
+            local properties = getproperties(instance)
+            return properties and properties[propertyName]
+        end)
+        if ok and value ~= nil then
+            return value
+        end
+    end
+end
+
+getgenv().overwriteAllCFrames = function(rootPart, cf)
+    if not rootPart or not cf then
+        return false
+    end
+    local owEnv = getgenv()
+    local owCfg = owEnv.config
+    if owCfg and owCfg.voidSyncToRagebot and owCfg.void and not owEnv.voidWriting and owEnv.voidFinalCFrame then
+        cf = owEnv.voidFinalCFrame
+    end
+    local ok = setCFrame(rootPart, cf, true)
+    local owNewIndex = getMetaMethod(rootPart, "__newindex")
+    if owNewIndex then
+        pcall(owNewIndex, rootPart, "CFrame", cf)
+    end
+    pcall(function()
+        local owChar = rootPart.Parent
+        if owChar and owChar:IsA("Model") then
+            owChar:PivotTo(cf)
+        end
+    end)
+    if owEnv.setVoidSyncPosition then
+        owEnv.setVoidSyncPosition(cf)
+    end
+    return ok
+end
+-- ===== Teleportation Defense: logic =====
+getgenv().antiTransConnection = nil
+getgenv().antiTransActive = false
+getgenv().startAntiTranslocation = function()
+    if getgenv().antiTransActive then
+        return
+    end
+    getgenv().antiTransActive = true
+    config.antiTranslocation = true
+    if config.antiTranslocationNonClientSided then
+        getgenv().ncsBind("antiTranslocation")
+    end
+    getgenv().antiTransConnection = disconnect(getgenv().antiTransConnection)
+    local atLast = 0
+    local atNotifyLast = 0
+    local antiTransCollectionService = cloneref(game:GetService("CollectionService"))
+    local oobParts = {}
+    for _, part in ipairs(antiTransCollectionService:GetTagged("OutOfBoundsPart")) do
+        oobParts[part] = true
+    end
+    getgenv().antiTransAddedConn = disconnect(getgenv().antiTransAddedConn)
+    getgenv().antiTransAddedConn = antiTransCollectionService:GetInstanceAddedSignal("OutOfBoundsPart"):Connect(function(part)
+        oobParts[part] = true
+    end)
+    getgenv().antiTransRemovedConn = disconnect(getgenv().antiTransRemovedConn)
+    getgenv().antiTransRemovedConn = antiTransCollectionService:GetInstanceRemovedSignal("OutOfBoundsPart"):Connect(function(part)
+        oobParts[part] = nil
+    end)
+    getgenv().antiTransConnection = runService.Heartbeat:Connect(function()
+        if not config.antiTranslocation then
+            return
+        end
+        local currentTime = tick()
+        if not config.antiTranslocationNonClientSided and currentTime - atLast < 0.1 then
+            return
+        end
+        atLast = currentTime
+        local playerRootPart = getCharacterInfo(player)
+        if not playerRootPart then
+            return
+        end
+        local playerPosition = playerRootPart.Position
+        local nearestPoint = nil
+        for v in pairs(oobParts) do
+            if v.Parent and v:GetAttribute("KillDelay") == 0 then
+                local relative = v.CFrame:PointToObjectSpace(playerPosition)
+                local half = v.Size / 2
+                local clamped = Vector3.new(math.clamp(relative.X, -half.X, half.X), math.clamp(relative.Y, -half.Y, half.Y), math.clamp(relative.Z, -half.Z, half.Z))
+                if (relative - clamped).Magnitude <= 100 then
+                    nearestPoint = v.CFrame:PointToWorldSpace(clamped)
+                    break
+                end
+            end
+        end
+        if nearestPoint then
+            local away = Vector3.new(playerPosition.X - nearestPoint.X, 0, playerPosition.Z - nearestPoint.Z)
+            if away.Magnitude < 0.01 then
+                local angle = math.random() * 2 * math.pi
+                away = Vector3.new(math.cos(angle), 0, math.sin(angle))
+            else
+                away = away.Unit
+            end
+            if config.antiTranslocationNonClientSided then
+                getgenv().ncsCapture(playerRootPart, true)
+            end
+            getgenv().overwriteAllCFrames(playerRootPart, CFrame.new(playerPosition + away * 5000000))
+            if config.antiTranslocationNonClientSided then
+                getgenv().ncsMark(playerRootPart)
+            end
+            if currentTime - atNotifyLast >= 0.1 then
+                atNotifyLast = currentTime
+                notify("Anti Translocation", "Dodged OOB Area")
+            end
+        end
+    end)
+end
+local antiTpConnection = nil
+local antiTeleportationActive = false
+local previousTargetPositions = {}
+getgenv().stopAntiTranslocation = function()
+    getgenv().antiTransActive = false
+    config.antiTranslocation = false
+    getgenv().ncsUnbind("antiTranslocation")
+    getgenv().antiTransConnection = disconnect(getgenv().antiTransConnection)
+    getgenv().antiTransAddedConn = disconnect(getgenv().antiTransAddedConn)
+    getgenv().antiTransRemovedConn = disconnect(getgenv().antiTransRemovedConn)
+end
+getgenv().startAntiTeleportation = function()
+    if antiTeleportationActive then
+        return
+    end
+    antiTeleportationActive = true
+    config.antiTeleportation = true
+    previousTargetPositions = {}
+    antiTpConnection = disconnect(antiTpConnection)
+    local antiTeleportationLastUpdate = 0
+    antiTpConnection = runService.Heartbeat:Connect(function()
+        if not config.antiTeleportation then
+            return
+        end
+        local currentTime = tick()
+        if currentTime - antiTeleportationLastUpdate < 0.05 then
+            return
+        end
+        antiTeleportationLastUpdate = currentTime
+        local playerRootPart = getCharacterInfo(player)
+        if not playerRootPart then
+            return
+        end
+        local playerPosition = playerRootPart.Position
+        local thresh = config.antiTeleportationThresh or 2000
+        for _, p in ipairs(players:GetPlayers()) do
+            local targetRootPart, targetHumanoid = getEligibleEnemyCharacter(p)
+            if targetRootPart and targetHumanoid then
+                local previousPosition = previousTargetPositions[p]
+                local currentPosition = targetRootPart.Position
+                if previousPosition then
+                    local jumpDistance = (currentPosition - previousPosition).Magnitude
+                    local distanceToPlayer = (playerPosition - currentPosition).Magnitude
+                    if jumpDistance > thresh and distanceToPlayer < thresh then
+                        local angle = math.random() * 2 * math.pi
+                        local dest = CFrame.new(playerPosition.X + math.cos(angle) * 100000000, playerPosition.Y, playerPosition.Z + math.sin(angle) * 100000000)
+                        setCFrame(playerRootPart, dest)
+                        notify("Anti Teleportation", "Evaded teleport from " .. p.Name)
+                        break
+                    end
+                end
+                previousTargetPositions[p] = currentPosition
+            end
+        end
+    end)
+end
+getgenv().stopAntiTeleportation = function()
+    antiTeleportationActive = false
+    config.antiTeleportation = false
+    antiTpConnection = disconnect(antiTpConnection)
+    previousTargetPositions = {}
+end
+function isNaNValue(v)
+    return v ~= v
+end
+function isInfiniteValue(v)
+    return math.abs(v) == math.huge
+end
+function finiteValue(v)
+    return not isNaNValue(v) and not isInfiniteValue(v)
+end
+function validCoordinates(x, y, z)
+    return finiteValue(x) and finiteValue(y) and finiteValue(z)
+end
+function validVector(v)
+    return v and validCoordinates(v.X, v.Y, v.Z)
+end
+function sampleVoidPart(partRef)
+    local currentCFrame = readProperty(partRef, "CFrame")
+    if currentCFrame and validVector(currentCFrame.Position) then
+        return currentCFrame.Position
+    end
+end
+getgenv().sampleVoidPart = sampleVoidPart
+local transConnection = nil
+getgenv().transloc = false
+local moveSaveCFrame = nil
+local mvSaveCnt = 0
+savePos = function()
+    local playerRootPart = getgenv().getHumanoidRootPart(player)
+    if playerRootPart and not moveSaveCFrame then
+        moveSaveCFrame = playerRootPart.CFrame
+    end
+    mvSaveCnt = mvSaveCnt + 1
+end
+loadPos = function()
+    mvSaveCnt = math.max(0, mvSaveCnt - 1)
+    if mvSaveCnt > 0 then
+        return
+    end
+    local currentCFrame = moveSaveCFrame
+    moveSaveCFrame = nil
+    if not currentCFrame then
+        return
+    end
+    local playerRootPart = getgenv().getHumanoidRootPart(player)
+    if not playerRootPart then
+        return
+    end
+    local characterHumanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    task.defer(function()
+        pcall(function()
+            if characterHumanoid then
+                characterHumanoid:ChangeState(Enum.HumanoidStateType.Physics)
+            end
+            setVelocity(playerRootPart, Vector3.zero)
+            setCFrame(playerRootPart, currentCFrame, true)
+            if characterHumanoid then
+                characterHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end)
+    end)
+end
+getgenv().teleportationIsValid = function(p, teamCheck, keepFf)
+    if not p or p == player then
+        return false
+    end
+    local ch = p.Character
+    if not ch then
+        return false
+    end
+    local targetRootPart = ch:FindFirstChild("HumanoidRootPart")
+    local targetHumanoid = ch:FindFirstChildOfClass("Humanoid")
+    if not targetRootPart or not targetHumanoid or targetHumanoid.Health <= 0 then
+        return false
+    end
+    if not keepFf and ch:FindFirstChildOfClass("ForceField") then
+        return false
+    end
+    if teamCheck and player.Team ~= nil and p.Team ~= nil and player.Team == p.Team then
+        return false
+    end
+    return true, targetRootPart, targetHumanoid
+end
+getgenv().teleportationScore = function(targetRootPart, targetHumanoid, playerPosition, mode)
+    local distanceValue = (targetRootPart.Position - playerPosition).Magnitude
+    if mode == "Lowest Health" then
+        return targetHumanoid.Health + distanceValue * 0.000001
+    elseif mode == "Closest To Cursor" then
+        local cam = workspace.CurrentCamera
+        if cam then
+            local v, on = cam:WorldToViewportPoint(targetRootPart.Position)
+            local mouseLocation = game:GetService("UserInputService"):GetMouseLocation()
+            local screenDistance = (Vector2.new(v.X, v.Y) - mouseLocation).Magnitude
+            if not on then
+                screenDistance = screenDistance + 100000
+            end
+            return screenDistance + distanceValue * 0.000001
+        end
+    end
+    return distanceValue
+end
+-- ===== sound + anti aim (needed by Perfect Block) =====
+local astralSoundIds = {
+    Space = "rbxassetid://719384308",
+    Pop = "rbxassetid://140323850218372",
+    Bonk = "rbxassetid://18794851884",
+    Skeet = "rbxassetid://83717596220569",
+    Neverlose = "rbxassetid://97643101798871",
+    Slip = "rbxassetid://70557734865364",
+}
+local soundVolume = 1.0
+local soundSelection = "Space"
+getgenv().astralSoundService = game:GetService("SoundService")
+local astralSound = Instance.new("Sound", getgenv().astralSoundService)
+astralSound.SoundId = astralSoundIds[soundSelection]
+astralSound.Volume = soundVolume
+function playToggleSound()
+    if not config.enableSounds then
+        return
+    end
+    pcall(function()
+        astralSound.SoundId = astralSoundIds[soundSelection] or astralSoundIds.space
+        astralSound.Volume = soundVolume
+        astralSound.PlaybackSpeed = math.random(95, 105) / 100
+        astralSound:Play()
+    end)
+end
+getgenv().playToggleSound = playToggleSound
+local antiAimRotationFunction = nil
+local antiAimRotOriginal = nil
+local antiAimEncodeFunction = nil
+local antiAimEncodeOriginal = nil
+local antiAimVec2Original = nil
+local antiAimYaw = 0
+local antiAimArmAngle = 0
+local antiAimLastStep = 0
+local antiAimCollapseConnection = nil
+local antiAimPartList = {}
+local antiAimPartCFrames = {}
+local antiAimRootIndex = 0
+local antiAimSendCFrame = nil
+local antiAimSavedHumanoid = nil
+local antiAimSavedAutoRotate = nil
+local antiAimRenderName = "AntiAimRestore"
+getgenv().antiAimHooksActive = false
+local function antiAimOn()
+    return config.antiAim == true
+end
+local function antiAimPitchValue()
+    return tonumber(config.antiAimPitch) or -3.14
+end
+local function antiAimAdvanceYaw()
+    local now = os.clock()
+    local dt = 1 / 60
+    if antiAimLastStep > 0 then
+        dt = math.clamp(now - antiAimLastStep, 0, 0.1)
+    end
+    antiAimLastStep = now
+    local speed = tonumber(config.antiAimSpeed) or 30
+    if config.riotAbuser == true then
+        speed = tonumber(config.riotAbuserSpinSpeed) or speed
+    end
+    antiAimYaw = (antiAimYaw + math.rad(speed) * dt * 60) % (math.pi * 2)
+    return antiAimYaw
+end
+local function antiAimReleaseHumanoid()
+    local characterHumanoid = antiAimSavedHumanoid
+    local saved = antiAimSavedAutoRotate
+    antiAimSavedHumanoid = nil
+    antiAimSavedAutoRotate = nil
+    if characterHumanoid and characterHumanoid.Parent and saved ~= nil then
+        pcall(function() characterHumanoid.AutoRotate = saved end)
+    end
+end
+local function antiAimIsBodyPart(inst, char)
+    local parent = inst.Parent
+    while parent and parent ~= char do
+        if parent.Name == "EquippedItem" or parent:IsA("Tool") then
+            return false
+        end
+        parent = parent.Parent
+    end
+    return true
+end
+local function antiAimReassert()
+    local list = antiAimPartList
+    local sendCFrame = antiAimSendCFrame
+    if not sendCFrame or #list == 0 then
+        return
+    end
+    for i = 1, #list do
+        local part = list[i]
+        if part and part.Parent then
+            setProperty(part, "CFrame", sendCFrame)
+        end
+    end
+end
+local function antiAimRestore()
+    local list = antiAimPartList
+    local saved = antiAimPartCFrames
+    antiAimPartList = {}
+    antiAimPartCFrames = {}
+    antiAimRootIndex = 0
+    antiAimSendCFrame = nil
+    for i = 1, #list do
+        local part = list[i]
+        local cf = saved[i]
+        if part and cf and part.Parent then
+            setProperty(part, "CFrame", cf)
+        end
+    end
+end
+function stopAntiAimHooks()
+    pcall(function() runService:UnbindFromRenderStep(antiAimRenderName) end)
+    pcall(function() runService:UnbindFromRenderStep(antiAimRenderName .. "Restore") end)
+    antiAimCollapseConnection = disconnect(antiAimCollapseConnection)
+    antiAimRestore()
+    antiAimReleaseHumanoid()
+    if antiAimRotOriginal and antiAimRotationFunction then
+        pcall(function() hookfunction(antiAimRotationFunction, antiAimRotOriginal) end)
+    end
+    if antiAimEncodeOriginal and antiAimEncodeFunction then
+        pcall(function() hookfunction(antiAimEncodeFunction, antiAimEncodeOriginal) end)
+    end
+    if antiAimVec2Original then
+        pcall(function() hookfunction(getrenv().Vector2.new, antiAimVec2Original) end)
+    end
+    antiAimRotationFunction = nil
+    antiAimRotOriginal = nil
+    antiAimEncodeFunction = nil
+    antiAimEncodeOriginal = nil
+    antiAimVec2Original = nil
+    antiAimYaw = 0
+    antiAimArmAngle = 0
+    antiAimLastStep = 0
+    getgenv().antiAimHooksActive = false
+end
+function startAntiAimHooks()
+    if getgenv().antiAimHooksActive then
+        return
+    end
+    getgenv().antiAimHooksActive = true
+    local scripts = player:FindFirstChild("PlayerScripts")
+    local modules = replicatedStorage:FindFirstChild("Modules")
+    local mechCtrl, utility, cameraCtrl
+    pcall(function()
+        mechCtrl = require(scripts:FindFirstChild("MechanicsController", true))
+        utility = require(modules:FindFirstChild("Utility", true))
+        cameraCtrl = require(scripts:FindFirstChild("CameraController", true))
+    end)
+    pcall(function()
+        antiAimRotationFunction = mechCtrl and mechCtrl._UpdateCharacterRotation
+        if not antiAimRotationFunction then
+            return
+        end
+        antiAimRotOriginal = hookfunction(antiAimRotationFunction, function(self, ...)
+            local riotFaceApply = getgenv().riotFaceApply
+            if riotFaceApply then
+                riotFaceApply()
+            end
+            local perfectBlockApply = getgenv().perfectBlockApply
+            if perfectBlockApply then
+                perfectBlockApply()
+            end
+            if (antiAimOn() and config.antiAimSpin ~= false) or config.riotAbuser == true then
+                if self.IsSliding or not self:IsAlive() then
+                    return
+                end
+                local fightObject = self.LocalFighter
+                local entity = fightObject and fightObject.Entity
+                if not entity then
+                    return
+                end
+                local humanoid = entity.Humanoid
+                local rootPart = entity.RootPart
+                if not humanoid or not rootPart then
+                    return
+                end
+                local publicState = cameraCtrl and cameraCtrl:GetPublicState()
+                local cameraState = cameraCtrl and cameraCtrl.CameraState
+                local states = cameraState and cameraState.States
+                local freeCamState = states and states.CustomFreecam
+                local thirdPersonUnlockedState = states and states.ThirdPersonUnlockedMouse
+                if (not entity:IsEmoting()) or (publicState and (publicState ~= freeCamState and publicState ~= thirdPersonUnlockedState)) then
+                    if antiAimSavedHumanoid ~= humanoid then
+                        antiAimReleaseHumanoid()
+                        antiAimSavedHumanoid = humanoid
+                        antiAimSavedAutoRotate = humanoid.AutoRotate
+                    end
+                    humanoid.AutoRotate = false
+                    local yaw = antiAimAdvanceYaw()
+                    local collapsedRoot = antiAimRootIndex > 0 and antiAimPartList[antiAimRootIndex] == rootPart
+                    if collapsedRoot then
+                        antiAimPartCFrames[antiAimRootIndex] = CFrame.new(antiAimPartCFrames[antiAimRootIndex].Position) * CFrame.Angles(0, yaw, 0)
+                    else
+                        local rootPos = rootPart.Position
+                        if rootPos.X == rootPos.X and rootPos.Y == rootPos.Y and rootPos.Z == rootPos.Z then
+                            rootPart.CFrame = CFrame.new(rootPos) * CFrame.Angles(0, yaw, 0)
+                            rootPart.AssemblyAngularVelocity = Vector3.zero
+                        end
+                    end
+                end
+                return
+            end
+            if antiAimSavedHumanoid then
+                antiAimReleaseHumanoid()
+            end
+            return antiAimRotOriginal(self, ...)
+        end)
+    end)
+    pcall(function()
+        antiAimEncodeFunction = utility and utility.EncodeCameraRotation
+        if not antiAimEncodeFunction then
+            return
+        end
+        antiAimEncodeOriginal = hookfunction(antiAimEncodeFunction, function(self, rotation, ...)
+            if antiAimOn() then
+                if config.antiAimArmspin then
+                    antiAimArmAngle = (antiAimArmAngle + ((tonumber(config.antiAimSpeed) or 30) * 0.005)) % math.pi
+                end
+                rotation = Vector2.new(antiAimPitchValue(), antiAimArmAngle + (tonumber(config.antiAimYawOffset) or 0))
+            end
+            return antiAimEncodeOriginal(self, rotation, ...)
+        end)
+    end)
+    pcall(function()
+        local origV2new = getrenv().Vector2.new
+        antiAimVec2Original = hookfunction(origV2new, function(x, y, ...)
+            if antiAimOn() then
+                local caller, source = debug.info(3, "ns")
+                if caller == "Update" and string.find(tostring(source or ""), ".Joints") then
+                    local stackSelf = getstack(3, 1)
+                    if stackSelf then
+                        local cliFightCl = stackSelf.ClientFighterCharacter
+                        if cliFightCl and cliFightCl.Player == player then
+                            x = antiAimPitchValue()
+                            local yawOffset = tonumber(config.antiAimYawOffset) or 0
+                            if yawOffset ~= 0 and type(y) == "number" then
+                                y = y + yawOffset
+                            end
+                        end
+                    end
+                end
+            end
+            return antiAimVec2Original(x, y, ...)
+        end)
+    end)
+    antiAimCollapseConnection = disconnect(antiAimCollapseConnection)
+    antiAimCollapseConnection = runService.Heartbeat:Connect(function()
+        if #antiAimPartList > 0 then
+            antiAimRestore()
+        end
+        if config.antiAim ~= true then
+            return
+        end
+        local char = player.Character
+        if not char then
+            return
+        end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid or humanoid.Health <= 0 then
+            return
+        end
+        local targetLegPart = char:FindFirstChild("RightFoot")
+        if not targetLegPart then
+            return
+        end
+        local targetPos = targetLegPart.Position
+        local nowClock = tick()
+        local partCache = getgenv().antiAimPartCache
+        if not partCache or partCache.char ~= char or nowClock - partCache.at > 0.5 then
+            local parts = {}
+            for _, inst in ipairs(char:GetDescendants()) do
+                if inst:IsA("BasePart") and antiAimIsBodyPart(inst, char) then
+                    parts[#parts + 1] = inst
+                end
+            end
+            partCache = { char = char, at = nowClock, parts = parts }
+            getgenv().antiAimPartCache = partCache
+        end
+        local list = {}
+        local saved = {}
+        local total = 0
+        local rootIndex = 0
+        for _, inst in ipairs(partCache.parts) do
+            if inst.Parent then
+                local realCFrame = readProperty(inst, "CFrame")
+                if realCFrame then
+                    total = total + 1
+                    list[total] = inst
+                    saved[total] = realCFrame
+                    if inst == root then
+                        rootIndex = total
+                    end
+                end
+            end
+        end
+        if total == 0 then
+            return
+        end
+        antiAimPartList = list
+        antiAimPartCFrames = saved
+        antiAimRootIndex = rootIndex
+        local sendCFrame = CFrame.new(targetPos.X, targetPos.Y, targetPos.Z)
+        antiAimSendCFrame = sendCFrame
+        for i = 1, total do
+            setProperty(list[i], "CFrame", sendCFrame)
+        end
+    end)
+    pcall(function() runService:UnbindFromRenderStep(antiAimRenderName) end)
+    pcall(function() runService:UnbindFromRenderStep(antiAimRenderName .. "Restore") end)
+    pcall(function()
+        runService:BindToRenderStep(antiAimRenderName, Enum.RenderPriority.First.Value, antiAimReassert)
+    end)
+    pcall(function()
+        runService:BindToRenderStep(antiAimRenderName .. "Restore", Enum.RenderPriority.Last.Value, antiAimRestore)
+    end)
+end
+function antiAimHooksNeeded()
+    return config.antiAim == true or config.riotAbuser == true or config.perfectBlock == true
+end
+function findRotationCameraTable(cached)
+    if type(cached) == "table" and typeof(cached.Rotation) == "Vector2" then
+        return cached
+    end
+    local candidates = {}
+    if antiAimRotOriginal then
+        candidates[#candidates + 1] = antiAimRotOriginal
+    end
+    if antiAimRotationFunction then
+        candidates[#candidates + 1] = antiAimRotationFunction
+    end
+    if filtergc then
+        pcall(function()
+            local found = filtergc("function", { Name = "_UpdateCharacterRotation" }, true)
+            if found then
+                candidates[#candidates + 1] = found
+            end
+        end)
+    end
+    for _, candidate in ipairs(candidates) do
+        local okUpvalues, upvalues = pcall(debug.getupvalues, candidate)
+        if okUpvalues and type(upvalues) == "table" then
+            for _, v in ipairs(upvalues) do
+                if type(v) == "table" and typeof(v.Rotation) == "Vector2" then
+                    return v
+                end
+            end
+        end
+    end
+    return nil
+end
+getgenv().startAntiAim = function()
+    config.antiAim = true
+    antiAimYaw = 0
+    antiAimArmAngle = 0
+    antiAimLastStep = 0
+    startAntiAimHooks()
+end
+getgenv().stopAntiAim = function()
+    config.antiAim = false
+    antiAimYaw = 0
+    antiAimArmAngle = 0
+    antiAimLastStep = 0
+    antiAimRestore()
+    antiAimReleaseHumanoid()
+    if not antiAimHooksNeeded() then
+        stopAntiAimHooks()
+    end
+end
+-- ===== evasion ring (needed by Translocation) =====
+local evasionRand = Random.new()
+function evasionRingPoint(anchor, minRad, maxRad)
+    local angle = evasionRand:NextNumber(0, 2 * math.pi)
+    local radiusValue = evasionRand:NextNumber(minRad, maxRad)
+    return CFrame.new(anchor + Vector3.new(math.cos(angle) * radiusValue, 0, math.sin(angle) * radiusValue))
+ * CFrame.fromOrientation(
+            evasionRand:NextNumber(0, 2 * math.pi),
+            evasionRand:NextNumber(0, 2 * math.pi),
+            evasionRand:NextNumber(0, 2 * math.pi)
+        )
+end
+-- ===== ui refs =====
+getgenv().internalUi = getgenv().internalUi or {}
+local ui = getgenv().internalUi
+function getGlueCFrame(targetCharacter, anchorPart, useHitbox, extraY, extraZ)
+    local fighter = nil
+    pcall(function()
+        local controller = requireOptionalModule(player.PlayerScripts.Controllers.FighterController)
+        if controller and targetCharacter then
+            fighter = manipulation.findFighter(controller, targetCharacter)
+        end
+    end)
+    local above = manipulation.isAbove(fighter)
+    local head = anchorPart
+    if useHitbox then
+        head = manipulation.resolveHitbox(anchorPart, targetCharacter, fighter)
+    end
+    if not head then
+        return nil
+    end
+    local okCf, headCFrame = pcall(function() return head.CFrame end)
+    if not okCf or not headCFrame or not validVector(headCFrame.Position) then
+        return nil
+    end
+    local baseOffset = above and Vector3.new(0, -0.7, 0.05) or Vector3.new(0, -3.85, 0.05)
+    local offset = baseOffset + Vector3.new(0, extraY or 0, extraZ or 0)
+    if above then
+        return headCFrame + offset
+    end
+    local headPosition = headCFrame.Position
+    local fromPosition = headPosition + offset
+    local forward = Vector3.new(headPosition.X - fromPosition.X, 0, headPosition.Z - fromPosition.Z)
+    if forward.Magnitude < 0.001 then
+        forward = Vector3.new(0, 0, -1)
+    end
+    return CFrame.lookAt(fromPosition, fromPosition + forward, Vector3.new(0, -1, 0))
+end
+-- ===== teleport target state (needed by getGlueCFrame / Anti Teleportation) =====
+local teleportationConnection = nil
+local teleportationActive = false
+local teleportationTargetCache = nil
+local teleportationTargetRootPart = nil
+local teleportationTargetHead = nil
+local teleportationTargetDirty = true
+getgenv().teleportationTargetLast = 0
+local teleportationConnections = {}
+local teleportationBoundRootPart = nil
+local teleportationBoundTarget = nil
+function destroyTeleportationConstraint()
+    teleportationBoundRootPart = nil
+    teleportationBoundTarget = nil
+end
+function buildTeleportationConstraint(playerRootPart, targetPart, overrideCFrame)
+    destroyTeleportationConstraint()
+    local okParent, targetCharacter = pcall(function() return targetPart.Parent end)
+    if not okParent then
+        return
+    end
+    local useHitbox = (config.teleportationAttachMode or "Head") == "Head"
+    local snapCFrame = overrideCFrame or getGlueCFrame(targetCharacter, targetPart, useHitbox, config.teleportationHeight or 0, config.teleportationDist or 0)
+    if not snapCFrame or not validVector(snapCFrame.Position) then
+        return
+    end
+    local snaps = math.clamp(config.teleportationSnapCount or 3, 1, 8)
+    if config.teleportationNonClientSided then
+        getgenv().ncsCapture(playerRootPart, true)
+        for _ = 1, snaps do
+            setCFrame(playerRootPart, snapCFrame, true)
+        end
+        getgenv().ncsMark(playerRootPart)
+    else
+        for _ = 1, snaps do
+            setCFrame(playerRootPart, snapCFrame)
+        end
+    end
+    teleportationBoundRootPart = playerRootPart
+    teleportationBoundTarget = targetPart
+end
+function getTeleportationAttachPart(char)
+    if not char then
+        return
+    end
+    local mode = config.teleportationAttachMode or "Head"
+    if mode == "HRP" then
+        return char:FindFirstChild("HumanoidRootPart")
+    end
+    local partRef = char:FindFirstChild(mode)
+    if partRef then
+        return partRef
+    end
+    return char:FindFirstChild("HumanoidRootPart")
+end
+function resolveTeleportationTarget()
+    local currentTime = tick()
+    local teamCheck = config.teleportationTeamCheck ~= false
+    local cacheTtl = (teleportationTargetCache ~= nil) and 0.033 or 0
+    if not teleportationTargetDirty and (currentTime - getgenv().teleportationTargetLast) < cacheTtl then
+        if teleportationTargetCache and getgenv().teleportationIsValid(teleportationTargetCache, teamCheck) then
+            return teleportationTargetCache, teleportationTargetRootPart, teleportationTargetHead
+        end
+    end
+    teleportationTargetDirty = false
+    getgenv().teleportationTargetLast = currentTime
+    local playerRootPart = getgenv().getHumanoidRootPart(player)
+    if not playerRootPart then
+        teleportationTargetCache = nil
+        teleportationTargetRootPart = nil
+        teleportationTargetHead = nil
+        return nil
+    end
+    local teleportationTargetName = config.teleportationTargetPlayerName
+    local named = teleportationTargetName ~= nil and teleportationTargetName ~= "" and teleportationTargetName ~= "Closest"
+    local picked, pickedHumanoidRootPart = nil, nil
+    if named then
+        local callSucceeded, sHumanoidRootPart = getgenv().teleportationIsValid(players:FindFirstChild(teleportationTargetName), teamCheck)
+        if callSucceeded then
+            picked = players:FindFirstChild(teleportationTargetName)
+            pickedHumanoidRootPart = sHumanoidRootPart
+        end
+    end
+    if not picked then
+        local mode = config.teleportationPriority or "Closest"
+        local playerPosition = playerRootPart.Position
+        local bestS = math.huge
+        for _, p in ipairs(players:GetPlayers()) do
+            local callSucceeded, targetRootPart, targetHumanoid = getgenv().teleportationIsValid(p, teamCheck)
+            if callSucceeded then
+                local scoreValue = getgenv().teleportationScore(targetRootPart, targetHumanoid, playerPosition, mode)
+                if scoreValue < bestS then
+                    bestS = scoreValue
+                    picked = p
+                    pickedHumanoidRootPart = targetRootPart
+                end
+            end
+        end
+    end
+    teleportationTargetCache = picked
+    teleportationTargetRootPart = pickedHumanoidRootPart
+    teleportationTargetHead = picked and getTeleportationAttachPart(picked.Character) or nil
+    return teleportationTargetCache, teleportationTargetRootPart, teleportationTargetHead
+end
+getgenv().teleportationRestoreCFrame = nil
+function teleportationRenderRestore()
+    getgenv().ncsRestore()
+end
+function bindTeleportationRestore()
+    getgenv().ncsBind("teleportation")
+end
+function unbindTeleportationRestore()
+    getgenv().ncsUnbind("teleportation")
+    getgenv().ncsRestore()
+end
+-- ===== Translocation (no UI) =====
+function startTranslocation()
+    if getgenv().transloc then
+        return
+    end
+    getgenv().transloc = true
+    config.translocation = true
+    savePos()
+    transConnection = disconnect(transConnection)
+    local translocationCollectionService = cloneref(game:GetService("CollectionService"))
+    local translocationOffset = -5
+    local translocationLastUpdate = 0
+    transConnection = runService.Heartbeat:Connect(function()
+        if not config.translocation then
+            return
+        end
+        local currentTime = tick()
+        if currentTime - translocationLastUpdate < 0.1 then
+            return
+        end
+        translocationLastUpdate = currentTime
+        local playerRootPart = getCharacterInfo(player)
+        if not playerRootPart then
+            return
+        end
+        local currentCFrame = playerRootPart.CFrame
+        local destCFrame = nil
+        local foundPart = nil
+        for _, v in pairs(translocationCollectionService:GetTagged("OutOfBoundsPart")) do
+            if v:GetAttribute("KillDelay") == 0 then
+                foundPart = v
+                break
+            end
+        end
+        if foundPart then
+            destCFrame = foundPart.CFrame * CFrame.new(0, -foundPart.Size.Y / 2 + translocationOffset, 0)
+        else
+            local baseRad = config.evasionRadiusMin or 100
+            local maxRad = config.evasionRadiusMax or 150
+            local n = baseRad + baseRad * ((maxRad / baseRad) - 1)
+            local ring = evasionRingPoint(currentCFrame.Position, baseRad, n)
+            local ringPosition = ring.Position
+            local x2, y2, z = ringPosition.X, ringPosition.Y, ringPosition.Z
+            local pick = evasionRand:NextInteger(1, 3)
+            if pick == 1 then x2 = 1073741824
+            elseif pick == 2 then y2 = 1073741824
+            else z = 1073741824 end
+            destCFrame = CFrame.new(Vector3.new(x2, y2, z))
+        end
+        local destPos = destCFrame.Position
+        if not validVector(destPos) then
+            return
+        end
+        setVelocity(playerRootPart)
+        setCFrame(playerRootPart, CFrame.new(destPos))
+        setVelocity(playerRootPart)
+        pcall(function()
+            setCFrame(playerRootPart, CFrame.new(destPos), true)
+        end)
+    end)
+end
+function stopTranslocation()
+    getgenv().transloc = false
+    config.translocation = false
+    transConnection = disconnect(transConnection)
+    loadPos()
+end
+-- ===== Perfect Block: logic (no UI) =====
+do
+    local perfectBlockCamTable = nil
+    local perfectBlockRenderId = "__perfectBlockFace"
+
+    local function perfectBlockNormalize(angle)
+        return (angle + math.pi) % (2 * math.pi) - math.pi
+    end
+
+    local function perfectBlockNearest(myRoot)
+        local best, bestDistance = nil, math.huge
+        for _, p in ipairs(players:GetPlayers()) do
+            if p ~= player and p.Character then
+                local root = p.Character:FindFirstChild("HumanoidRootPart")
+                local humanoid = p.Character:FindFirstChildOfClass("Humanoid")
+                if root and humanoid and humanoid.Health > 0 then
+                    local distance = (myRoot.Position - root.Position).Magnitude
+                    if distance < bestDistance then
+                        bestDistance = distance
+                        best = p
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function perfectBlockTarget(myRoot)
+        if config.riotAbuser == true and getgenv().riotResolveTarget then
+            local riotRoot = getgenv().riotResolveTarget()
+            local riotCharacter = riotRoot and riotRoot.Parent
+            local riotPlayer = riotCharacter and players:GetPlayerFromCharacter(riotCharacter)
+            if riotPlayer then
+                return riotPlayer
+            end
+        end
+        local name = config.perfectBlockTargetName
+        if name ~= nil and name ~= "" and name ~= "Closest" then
+            local named = players:FindFirstChild(name)
+            local namedCharacter = named and named.Character
+            local namedRoot = namedCharacter and namedCharacter:FindFirstChild("HumanoidRootPart")
+            local namedHumanoid = namedCharacter and namedCharacter:FindFirstChildOfClass("Humanoid")
+            if namedRoot and namedHumanoid and namedHumanoid.Health > 0 then
+                return named
+            end
+        end
+        return perfectBlockNearest(myRoot)
+    end
+
+    local function perfectBlockBody()
+        if not config.perfectBlock or not perfectBlockCamTable then
+            return
+        end
+        local myRoot = getgenv().getHumanoidRootPart(player)
+        if not myRoot then
+            return
+        end
+        local target = perfectBlockTarget(myRoot)
+        if not target then
+            return
+        end
+        local targetCharacter = target.Character
+        local targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+        if not targetRoot then
+            return
+        end
+        local targetHead = targetCharacter:FindFirstChild("Head")
+        local targetLook = targetRoot.CFrame.LookVector
+        local yaw = math.atan2(targetLook.X, targetLook.Z)
+        local pitch = 0
+        if targetHead then
+            pitch = math.asin(math.clamp(targetHead.CFrame.LookVector.Y, -1, 1))
+        end
+        perfectBlockCamTable.Rotation = Vector2.new(-pitch, perfectBlockNormalize(yaw + math.pi))
+        if config.riotAbuser == true then
+            return
+        end
+        local counter = Vector3.new(-targetLook.X, 0, -targetLook.Z)
+        if counter.Magnitude > 0.001 then
+            pcall(function()
+                myRoot.CFrame = CFrame.lookAt(myRoot.Position, myRoot.Position + counter.Unit)
+                myRoot.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+    end
+
+    local function perfectBlockApply()
+        pcall(perfectBlockBody)
+    end
+
+    getgenv().perfectBlockActive = false
+    getgenv().startPerfectBlock = function()
+        if getgenv().perfectBlockActive then
+            return
+        end
+        getgenv().perfectBlockActive = true
+        config.perfectBlock = true
+        perfectBlockCamTable = findRotationCameraTable(perfectBlockCamTable)
+        startAntiAimHooks()
+        perfectBlockCamTable = findRotationCameraTable(perfectBlockCamTable)
+        getgenv().perfectBlockApply = perfectBlockApply
+        pcall(function() runService:UnbindFromRenderStep(perfectBlockRenderId) end)
+        pcall(function()
+            runService:BindToRenderStep(perfectBlockRenderId, Enum.RenderPriority.Character.Value - 1, perfectBlockApply)
+        end)
+    end
+
+    getgenv().stopPerfectBlock = function()
+        getgenv().perfectBlockActive = false
+        config.perfectBlock = false
+        getgenv().perfectBlockApply = nil
+        pcall(function() runService:UnbindFromRenderStep(perfectBlockRenderId) end)
+        if not antiAimHooksNeeded() then
+            stopAntiAimHooks()
+        end
+    end
+end
